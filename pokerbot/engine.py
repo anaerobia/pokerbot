@@ -66,7 +66,12 @@ class QuitGame(BaseException):
 
     It derives from BaseException so the engine's "a crashing bot just loses
     the decision" handler (which catches Exception) does not swallow it.
+
+    Quitting in the middle of a hand counts as folding it: `play_hand` sets
+    `forfeited` to the chips each seat would lose by giving up the hand there.
     """
+
+    forfeited: Tuple[int, int] = (0, 0)
 
 
 class HistoryEntry(NamedTuple):
@@ -240,8 +245,7 @@ class _Hand:
             action = None
         return self._sanitize(action, view)
 
-    @staticmethod
-    def _sanitize(action, view: GameView) -> Action:
+    def _sanitize(self, action, view: GameView) -> Action:
         fallback = CheckAction() if view.can(CheckAction) else FoldAction()
         if action is None or type(action) not in view.legal_actions:
             if isinstance(action, CallAction) and view.can(CheckAction):
@@ -250,7 +254,12 @@ class _Hand:
                 return CallAction()  # can't raise (opponent all-in): call instead
             return fallback
         if isinstance(action, RaiseAction):
-            amount = int(action.amount)
+            try:
+                amount = int(action.amount)
+            except (TypeError, ValueError, OverflowError):  # None, "abc", nan, inf
+                self.log(f"  ! {self.bots[view.seat].name} raised to an invalid amount: "
+                         f"{action.amount!r}")
+                return fallback
             return RaiseAction(max(view.min_raise, min(amount, view.max_raise)))
         return action
 
@@ -331,7 +340,7 @@ class _Hand:
                 self.log(f"  {names[s]} is dealt {cards_str(self.hole[s])}")
         self.post_blinds()
         for seat in (0, 1):
-            self.bots[seat].handle_new_hand(self.view(seat, self.bb))
+            _call_hook(self.bots[seat], "handle_new_hand", self.log, self.view(seat, self.bb))
 
         for street in STREETS:
             self.street = street
@@ -376,6 +385,14 @@ class _Hand:
         )
 
 
+def _call_hook(bot: Bot, hook: str, log, *args) -> None:
+    """Call an optional bot hook. A crash in it is logged, never fatal."""
+    try:
+        getattr(bot, hook)(*args)
+    except Exception as exc:
+        log(f"  ! {bot.name} raised {type(exc).__name__} in {hook}: {exc}")
+
+
 def play_hand(bots: Sequence[Bot], button: int = 0, hand_number: int = 1,
               rng: Optional[random.Random] = None, starting_stack: int = 200,
               small_blind: int = 1, big_blind: int = 2,
@@ -388,12 +405,19 @@ def play_hand(bots: Sequence[Bot], button: int = 0, hand_number: int = 1,
     time_limit:      seconds a bot may think per decision (None = unlimited)
     show_hole_cards: also log both players' hole cards (spectator mode)
     """
+    log = log or (lambda msg: None)
     hand = _Hand(list(bots), button, hand_number, rng or random.Random(), starting_stack,
-                 small_blind, big_blind, list(bankrolls), log or (lambda msg: None), time_limit,
-                 show_hole_cards)
-    result = hand.play()
+                 small_blind, big_blind, list(bankrolls), log, time_limit, show_hole_cards)
+    try:
+        result = hand.play()
+    except (QuitGame, KeyboardInterrupt) as exc:
+        # A bet the opponent has not matched yet would be returned, so only the
+        # matched part of the pot is lost.
+        matched = min(hand.committed)
+        exc.forfeited = (matched, matched)
+        raise
     for seat in (0, 1):
-        bots[seat].handle_hand_over(result, seat)
+        _call_hook(bots[seat], "handle_hand_over", log, result, seat)
     return result
 
 
