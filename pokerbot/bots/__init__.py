@@ -7,6 +7,8 @@
     human    - you, typing into the terminal
 """
 
+import inspect
+
 from .random_bot import RandomBot
 from .calling_station import CallingStation
 from .rule_bot import RuleBot
@@ -47,17 +49,25 @@ def load_bot_class(spec: str):
         module = importlib.util.module_from_spec(module_spec)
         module_spec.loader.exec_module(module)
     else:
-        module = importlib.import_module(target)
+        try:
+            module = importlib.import_module(target)
+        except ModuleNotFoundError as exc:
+            # Only a wrong bot name is the user's typo; if the bot's own imports
+            # fail, let the original error through.
+            if exc.name and (target == exc.name or target.startswith(exc.name + ".")):
+                raise ValueError(f"Bot module {target!r} not found") from None
+            raise
     try:
-        return getattr(module, class_name)
+        cls = getattr(module, class_name)
     except AttributeError:
         raise ValueError(f"{target!r} has no class {class_name!r}") from None
+    if not (inspect.isclass(cls) and callable(getattr(cls, "get_action", None))):
+        raise ValueError(f"{class_name!r} in {target!r} is not a bot (no get_action method)")
+    return cls
 
 
 def make_bot(spec: str, seed=None, **kwargs):
     """Instantiate a bot. `seed` is passed on only if the bot accepts one."""
-    import inspect
-
     cls = load_bot_class(spec)
     if seed is not None and "seed" in inspect.signature(cls).parameters:
         kwargs["seed"] = seed

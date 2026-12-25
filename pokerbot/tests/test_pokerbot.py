@@ -1,12 +1,16 @@
 """Run with:  python -m unittest discover -s pokerbot/tests -t ."""
 
+import contextlib
+import io
 import random
 import unittest
+from unittest import mock
 
+from pokerbot.__main__ import main
 from pokerbot.bots import BOTS, CallingStation, EquityBot, HumanBot, RandomBot, RuleBot
 from pokerbot.bots.rule_bot import hand_tier
 from pokerbot.cards import Card, Deck, parse_cards
-from pokerbot.engine import (Bot, CallAction, CheckAction, FoldAction, RaiseAction,
+from pokerbot.engine import (Bot, CallAction, CheckAction, FoldAction, QuitGame, RaiseAction,
                              play_hand, run_match)
 from pokerbot.equity import (board_range, chen_score, chen_threshold_for_top, count_outs,
                              exact_equity, hand_class, monte_carlo_equity)
@@ -24,6 +28,8 @@ class CardTests(unittest.TestCase):
         self.assertEqual(str(Card.from_str("10h")), "Th")
         self.assertEqual([str(c) for c in parse_cards("AsKd")], ["As", "Kd"])
         self.assertEqual(len(parse_cards("As, Kd, 2c")), 3)
+        for run in ("10h10d", "10hTd", "Th10d", "10h 10d"):
+            self.assertEqual([str(c) for c in parse_cards(run)], ["Th", "Td"], run)
 
     def test_bad_cards(self):
         for bad in ("1s", "Ax", "A", "As As"):
@@ -89,6 +95,21 @@ class EquityTests(unittest.TestCase):
         # Identical hands split every runout.
         eq = exact_equity(parse_cards("Ac Kc"), parse_cards("Ad Kd"), parse_cards("2h 7s 9h Js"))
         self.assertAlmostEqual(eq, 0.5)
+
+    def test_impossible_deals_are_rejected(self):
+        ak, qq = parse_cards("Ah Kh"), parse_cards("Qs Qd")
+        flop = parse_cards("Ah 2d 3c")
+        for call in (
+            lambda: monte_carlo_equity(ak, flop, 10),                     # Ah twice
+            lambda: monte_carlo_equity(ak, (), 10, known_opp=ak),
+            lambda: monte_carlo_equity(ak, (), 10, known_opp=qq[:1]),
+            lambda: monte_carlo_equity(ak, parse_cards("2d 3c"), 10),     # half a flop
+            lambda: monte_carlo_equity(ak[:1], (), 10),
+            lambda: monte_carlo_equity(ak, (), 0),
+            lambda: exact_equity(ak, qq, flop),
+        ):
+            with self.assertRaises(ValueError):
+                call()
 
     def test_monte_carlo_close_to_known_values(self):
         rng = random.Random(42)
@@ -215,6 +236,42 @@ class EngineTests(unittest.TestCase):
         result = run_match(Crasher(), Garbage(), hands=20, seed=0)
         self.assertEqual(sum(result.bankrolls), 0)
 
+    def test_invalid_raise_amounts_dont_crash(self):
+        for amount in (None, "abc", float("nan"), float("inf")):
+            log = []
+            sb = Scripted("sb", [RaiseAction(amount)])
+            result = play_hand([sb, Scripted("bb", [])], rng=random.Random(0), log=log.append)
+            self.assertEqual(result.deltas, (-1, 1), amount)  # can't check: folds
+            self.assertTrue(any("invalid amount" in line for line in log), amount)
+
+    def test_crashing_hooks_dont_stop_the_match(self):
+        class BadHooks(CallingStation):
+            def handle_new_hand(self, view):
+                raise RuntimeError("new hand")
+
+            def handle_hand_over(self, result, seat):
+                raise RuntimeError("hand over")
+
+        log = []
+        result = run_match(BadHooks(), CallingStation(), hands=5, seed=0, log=log.append)
+        self.assertEqual(len(result.per_hand), 5)
+        self.assertEqual(sum("in handle_new_hand" in line for line in log), 5)
+        self.assertEqual(sum("in handle_hand_over" in line for line in log), 5)
+
+    def test_quitting_forfeits_matched_chips(self):
+        class Quitter(Scripted):
+            def get_action(self, view):
+                if not self.actions:
+                    raise QuitGame()
+                return super().get_action(view)
+
+        # Quits after its raise to 50 was called; then facing a raise to 50.
+        for quitter, other, lost in (([RaiseAction(50)], [], 50),
+                                     ([CallAction()], [RaiseAction(50)], 2)):
+            with self.assertRaises(QuitGame) as caught:
+                play_hand([Quitter("q", quitter), Scripted("o", other)], rng=random.Random(0))
+            self.assertEqual(caught.exception.forfeited[0], lost)
+
     def test_chip_conservation_random_play(self):
         result = run_match(RandomBot(seed=1), RandomBot(seed=2), hands=2000, seed=5)
         self.assertEqual(sum(result.bankrolls), 0)
@@ -273,6 +330,55 @@ class BotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *argv, typed=()):
+        """Run a command; return (exit code, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("sys.stdin", io.StringIO("".join(f"{t}\n" for t in typed))):
+            try:
+                code = main(list(argv))
+            except SystemExit as exc:  # argparse rejects bad options this way
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_bad_input_gives_a_message(self):
+        for argv in (
+            ("equity", "AhKh", "--board", "Ah 2d 3c"),
+            ("equity", "AhKh", "--vs", "Ah Qs"),
+            ("equity", "AhKh", "--vs", "Qs"),
+            ("equity", "AhKh", "--board", "2d 3c"),
+            ("equity", "Ah"),
+            ("equity", "AhKh", "--iterations", "0"),
+            ("match", "station", "rule", "--stack", "0"),
+            ("match", "station", "rule", "--stack", "-10"),
+            ("match", "station", "rule", "--hands", "-5"),
+            ("match", "nosuch:Bot", "station"),
+            ("match", "pokerbot.cards:Card", "station"),
+        ):
+            code, out, err = self.run_cli(*argv)
+            self.assertEqual((code, out), (2, ""), argv)
+            self.assertIn("rror: ", err, argv)
+
+    def test_quitting_play_mid_hand_costs_the_bet(self):
+        code, out, _ = self.run_cli("play", "--bot", "station", "--seed", "3",
+                                    typed=["r 50", "q"])
+        self.assertEqual(code, 0)
+        self.assertIn("Session result: -50 chips", out)
+
+    def test_human_can_quit_a_match_or_tournament(self):
+        for argv in (("match", "human", "station"), ("tournament", "human", "station")):
+            code, out, _ = self.run_cli(*argv, typed=["q"])
+            self.assertEqual(code, 0)
+            self.assertIn("a player quit", out)
+
+    def test_tournament_keeps_repeated_bots_apart(self):
+        code, out, _ = self.run_cli("tournament", "station", "station", "--hands", "50")
+        self.assertEqual(code, 0)
+        self.assertIn("station vs station-2", out)
+        self.assertEqual(sum("16.0" in line for line in out.splitlines()), 3)
 
 
 class LoaderAndExampleTests(unittest.TestCase):

@@ -23,6 +23,21 @@ from .evaluator import evaluate
 RangeFilter = Callable[[Sequence[Card]], bool]
 
 
+def check_deal(hole: Sequence[Card], board: Sequence[Card] = (),
+               opp: Optional[Sequence[Card]] = None) -> None:
+    """Raise ValueError unless these cards could be dealt together in Hold'em."""
+    if len(hole) != 2:
+        raise ValueError(f"A hand needs exactly 2 hole cards, got {len(hole)}")
+    if opp is not None and len(opp) != 2:
+        raise ValueError(f"The opponent's hand needs exactly 2 cards, got {len(opp)}")
+    if len(board) not in (0, 3, 4, 5):
+        raise ValueError(f"The board needs 0, 3, 4 or 5 cards, got {len(board)}")
+    cards = [*hole, *board, *(opp or ())]
+    repeated = sorted({str(c) for c in cards if cards.count(c) > 1})
+    if repeated:
+        raise ValueError(f"Card used more than once: {', '.join(repeated)}")
+
+
 def monte_carlo_equity(
     hole: Sequence[Card],
     board: Sequence[Card] = (),
@@ -39,6 +54,9 @@ def monte_carlo_equity(
                (up to a retry limit) so we estimate equity *versus a range*
     known_opp: fix the opponent's cards instead of sampling them (for tools/tests)
     """
+    check_deal(hole, board, known_opp)
+    if iterations < 1:
+        raise ValueError(f"iterations must be at least 1, got {iterations}")
     rng = rng or random.Random()
     used = set(hole) | set(board)
     if known_opp:
@@ -77,6 +95,7 @@ def exact_equity(hole: Sequence[Card], opp: Sequence[Card], board: Sequence[Card
     """
     from itertools import combinations
 
+    check_deal(hole, board, opp)
     used = set(hole) | set(opp) | set(board)
     stub = [c for c in FULL_DECK if c not in used]
     hole, opp, board = list(hole), list(opp), list(board)

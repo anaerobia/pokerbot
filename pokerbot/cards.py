@@ -8,6 +8,7 @@ ace of spades, "Td" the ten of diamonds.
 """
 
 import random
+import re
 from typing import Iterable, List, NamedTuple, Optional
 
 RANK_CHARS = "23456789TJQKA"
@@ -48,13 +49,11 @@ FULL_DECK: List[Card] = [Card(r, s) for r in range(2, 15) for s in SUITS]
 
 
 def parse_cards(text: str) -> List[Card]:
-    """Parse a whitespace/comma separated list, or a run like "AsKd"."""
-    text = text.replace(",", " ").strip()
-    if not text:
-        return []
-    if " " not in text and len(text) > 3:
-        text = " ".join(text[i:i + 2] for i in range(0, len(text), 2))
-    cards = [Card.from_str(t) for t in text.split()]
+    """Parse a whitespace/comma separated list, or a run like "AsKd" or "10hAs"."""
+    cards = []
+    for token in text.replace(",", " ").split():
+        # Split runs into cards; "10x" is the only three-character card.
+        cards.extend(Card.from_str(t) for t in re.findall(r"10.|..?", token))
     if len(set(cards)) != len(cards):
         raise ValueError(f"Duplicate card in {text!r}")
     return cards

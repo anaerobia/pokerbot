@@ -151,7 +151,9 @@ The engine never trusts a bot:
 | Returns `RaiseAction` when raising is illegal (opponent all-in) | `CallAction` |
 | Raise amount below `min_raise` / above `max_raise` | clamps into range |
 | Returns anything else illegal / `None` / garbage | `CheckAction` if legal, else `FoldAction` |
+| Returns `RaiseAction` with an amount that isn't a number (`None`, `"abc"`, `nan`) | logs it, then same fallback |
 | Raises an exception | logs it, then same fallback |
+| Raises an exception in `handle_new_hand` / `handle_hand_over` | logs it, play continues |
 | Takes longer than `time_limit` seconds (if set) | logs it, then same fallback |
 
 The time limit is checked *after* the bot returns (pure Python can't safely
@@ -160,6 +162,7 @@ infinite loop.
 
 To *stop* a match on purpose a bot raises `QuitGame` (a `BaseException`, so the
 crash handler above doesn't swallow it) – that's how `HumanBot` quits on `q`.
+Quitting mid-hand counts as folding: the chips already matched in the pot are lost.
 
 ## 3.5 The evaluator (`evaluator.py`)
 
