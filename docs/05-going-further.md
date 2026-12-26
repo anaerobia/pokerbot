@@ -6,7 +6,8 @@ be counter-exploited by a strong one. The bots that beat top human
 professionals took the opposite approach: approximate a **Nash equilibrium**.
 
 > **Goal of the chapter:** understand what a poker equilibrium is, run a real
-> CFR solver on a tiny poker game, and know what it would take to scale it up.
+> CFR solver on a tiny poker game, and see the same idea scaled up to a bot for
+> this engine.
 
 ---
 
@@ -116,16 +117,114 @@ Milestones worth reading about: **Cepheus** (2015, essentially solved heads-up
 *limit* hold'em), **DeepStack** and **Libratus** (2017, beat professionals at
 heads-up no-limit), **Pluribus** (2019, six-player no-limit).
 
+## 5.5 `GTOBot`: a solved strategy for this engine
+
+`gto` applies the first three ideas above. It solves a small version of
+hold'em once, saves the answer, and looks its decisions up at the table.
+
+```bash
+python -m pokerbot play --bot gto
+python -m pokerbot match gto rule --hands 2000 --seed 1
+```
+
+### Step 1 – shrink the game (`gto/abstraction.py`)
+
+- **Cards → 5 equity buckets per street.** All the solver knows about a hand is
+  its bucket: the bottom 35% of hands by equity, then the next 30%, 20%, 10%,
+  and the top 5%. The top buckets are the smallest because the biggest pots are
+  decided there. In a trial, five buckets of *equal* size lost to these by
+  47 ± 25 bb/100.
+- **Bets → 3 sizes:** ½ pot, pot, all-in, plus fold and check/call. That gives
+  48 224 decision points, times 5 buckets.
+
+### Step 2 – solve it (`gto/mccfr.py`)
+
+This is the Kuhn solver with one big change: it samples. Each iteration deals
+one hand and picks one action at each of the *opponent's* decisions, but tries
+all of its own. That is **external-sampling MCCFR**. Compare `Solver._walk` with
+`cfr()` in `kuhn_cfr.py`: the regret matching and the averaging are the same.
+
+The solution ships in `pokerbot/data/blueprint.gz`, so you don't need to run
+this. To repeat it (about 30 minutes on 4 cores, plus 10 for the check in step 4) or to try a quick version:
+
+```bash
+python -m pokerbot.gto.solve
+python -m pokerbot.gto.solve --deals 4000 --iterations 20000 --check 0 --out /tmp/quick.gz
+```
+
+Then play your own file with `GTOBot(blueprint_path="/tmp/quick.gz")`. The
+shipped one is for 100 big blinds (200 chips at 1/2). For other depths, solve
+again with `--stack`.
+
+### Step 3 – play it (`bots/gto_bot.py`)
+
+The bot follows the real betting through the solver's tree, finds its bucket,
+and picks an action at random with the solved probabilities. The button's
+first decision looks like this:
+
+| Bucket | Example hands | Call (limp) | Raise ½ pot | Raise pot |
+|---|---|---|---|---|
+| 0 (bottom 35%) | 95o, 53s | 65% | 6% | 28% |
+| 1 | Q8o, 98s | 33% | 44% | 22% |
+| 2 | A6o, Q9s | 21% | 58% | 21% |
+| 3 | AQs, QJs | 9% | 18% | 73% |
+| 4 (top 5%) | AA–77, AK, AJs | 20% | 36% | 44% |
+
+You can see both ideas from 5.1: weak hands raise 34% of the time as bluffs,
+and the best hands sometimes just call, so neither action gives the hand away.
+
+Real opponents bet any amount, so a bet between two known sizes is *translated*
+to one of them at random, more often to the closer one (`translate_raise`).
+Always choosing the nearest would be a leak: opponents could bet just under the
+halfway point each time.
+
+One decision is not random. Aces share the top bucket with 77, and facing an
+all-in that bucket should fold 36% of the time. Folding at random would throw
+away aces, so the bot folds the *weakest* 36% of the bucket
+(`rank_in_bucket`): the frequency is the same, with better hands calling.
+
+### Step 4 – how good is it?
+
+**Inside the small game** we can measure exploitability: freeze the strategy,
+then train an opponent whose only goal is to beat it. After 600 000
+practice hands that opponent wins 12 ± 4 bb/100. A perfect equilibrium would
+give 0, and always folding loses 75. (It is a lower bound: a longer-trained
+opponent might find a little more.) The solver prints this check when it finishes.
+
+**In the real game** (10 000 hands each, seed 1, ± is a 95% confidence interval):
+
+```bash
+python -m pokerbot match gto equity --hands 10000 --seed 1
+```
+
+| Opponent | `gto` wins (bb/100) |
+|---|---|
+| `random` | **+152 ± 41** |
+| `station` | **+245 ± 43** |
+| `rule` | +13 ± 29 (break-even) |
+| `equity` | −7 ± 27 (break-even) |
+
+What to take from this:
+
+- **It holds its own without knowing its opponent.** `equity` adapts to whoever
+  it plays, yet after 10 000 hands neither bot has a statistically clear lead.
+- **It leaves money on the table.** `equity` takes 561 bb/100 from `station`
+  (README tournament), more than twice as much, because it is
+  built to win the most from the player in front of it. `gto` never adjusts.
+- **"Unexploitable" only holds inside the small game.** Within a bucket the bot
+  can mostly not tell hands apart, and it knows only three bet sizes. A finer opponent
+  can use both. Professional-level bots use thousands of buckets and re-solve during play.
+
 A good project path from here:
 
-1. Extend `kuhn_cfr.py` to **Leduc hold'em** (6-card deck, two rounds, one
-   community card) – the standard next step in research papers.
-2. Write a **best-response** calculator to measure how exploitable a strategy
-   is ("exploitability" is how equilibrium bots are scored).
-3. Build a tiny abstraction for this engine: 5 equity buckets × 3 bet sizes
-   per street, solve it with MCCFR, and play the result as a `Bot`.
+1. Give the solver more buckets (`--buckets` takes any list of sizes), or
+   buckets that separate draws from made hands of the same equity.
+2. Combine both worlds: start from the blueprint and lean towards `EquityBot`'s
+   opponent model once it has seen enough hands.
+3. Extend `kuhn_cfr.py` to **Leduc hold'em** (6-card deck, two rounds, one
+   community card), small enough to compute exploitability *exactly*.
 
-## 5.5 Competing
+## 5.6 Competing
 
 - **[MIT Pokerbots](https://pokerbots.org/)** – a long-running annual
   competition where teams write bots for a hold'em variant (the rules change

@@ -4,6 +4,7 @@
     station  - "calling station": never folds, never raises
     rule     - hand-strength rules: preflop Chen score + postflop hand tiers
     equity   - Monte Carlo equity, pot odds, bet sizing and opponent modeling
+    gto      - approximate Nash equilibrium, solved beforehand with Monte Carlo CFR
     human    - you, typing into the terminal
 """
 
@@ -11,6 +12,7 @@ from .random_bot import RandomBot
 from .calling_station import CallingStation
 from .rule_bot import RuleBot
 from .equity_bot import EquityBot
+from .gto_bot import GTOBot
 from .human import HumanBot
 
 BOTS = {
@@ -18,6 +20,7 @@ BOTS = {
     "station": CallingStation,
     "rule": RuleBot,
     "equity": EquityBot,
+    "gto": GTOBot,
     "human": HumanBot,
 }
 

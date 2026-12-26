@@ -17,15 +17,20 @@ Round robin, 1000 hands per pairing (seed 7)
     random vs station    -145.8 bb/100
     random vs rule       -139.2 bb/100
     random vs equity     -264.8 bb/100
+    random vs gto        -120.4 bb/100
    station vs rule       -272.3 bb/100
    station vs equity     -561.2 bb/100
+   station vs gto        -239.8 bb/100
       rule vs equity      -41.5 bb/100
+      rule vs gto         -61.3 bb/100
+    equity vs gto         +44.0 bb/100
 
 Total bb/100 across pairings:
-    equity   +867.5
-      rule   +370.0
-    random   -549.7
-   station   -687.8
+    equity   +911.5
+       gto   +377.5
+      rule   +308.7
+    random   -670.1
+   station   -927.6
 ```
 
 ## Quick start
@@ -57,6 +62,9 @@ python -m pokerbot match pokerbot/examples/my_first_bot.py:MyFirstBot station
 # 7. Game theory: solve Kuhn poker with CFR
 python -m pokerbot.examples.kuhn_cfr
 
+# 8. Play the game-theoretic bot (its strategy is already solved)
+python -m pokerbot play --bot gto
+
 # Tests
 python -m unittest discover -s pokerbot/tests -t .
 ```
@@ -69,6 +77,7 @@ python -m unittest discover -s pokerbot/tests -t .
 | `station` | "Calling station": always check/call | Value betting beats players who never fold; bluffing doesn't |
 | `rule`    | Chen score preflop, hand *tiers* postflop, fixed bet sizes | Hand strength, hand reading, why predictable bots get exploited |
 | `equity`  | Monte Carlo equity vs an estimated *range*, pot odds, bet sizing, controlled bluffing, opponent model (VPIP/PFR/aggression) | The core loop of a real pokerbot |
+| `gto`     | Approximate Nash equilibrium of a simplified hold'em (5 equity buckets × 3 bet sizes), solved beforehand with Monte Carlo CFR | Balanced play: hard to exploit, but not out to exploit you |
 | `human`   | You, at the terminal | – |
 
 `EquityBot` has a switch that shows why opponent modelling matters. Against
@@ -97,13 +106,20 @@ pokerbot/
 │   ├── calling_station.py
 │   ├── rule_bot.py      RuleBot + hand_tier()
 │   ├── equity_bot.py    EquityBot + OpponentModel
+│   ├── gto_bot.py       GTOBot: plays the solved strategy
 │   ├── human.py         HumanBot (terminal)
 │   └── _sizing.py       raise_to(view, pot_fraction) helper
+├── gto/                 the solver behind GTOBot
+│   ├── abstraction.py   Equity buckets, betting tree, bet translation
+│   ├── mccfr.py         Monte Carlo CFR + best-response check
+│   ├── blueprint.py     Save / load a solution
+│   └── solve.py         python -m pokerbot.gto.solve
+├── data/blueprint.gz    the solved strategy
 ├── examples/
 │   ├── my_first_bot.py  Template for your own bot
 │   ├── tutorial_bot.py  The finished bot from the chapter 4 tutorial
 │   └── kuhn_cfr.py      CFR solver for Kuhn poker
-└── tests/test_pokerbot.py
+└── tests/               test_pokerbot.py, test_gto.py
 ```
 
 ## Documentation
@@ -114,7 +130,7 @@ Read in order if you are new to poker bots; each chapter ends with exercises.
 2. [Strategy and the maths behind it](docs/02-strategy-and-math.md) – equity, pot odds, EV, Monte Carlo, outs, ranges, bet sizing, bluffing, opponent statistics, bb/100 and variance.
 3. [Engine and architecture](docs/03-engine-and-architecture.md) – how a hand is played, the `GameView` API, illegal-action handling, the evaluator.
 4. [Build your own bot](docs/04-build-your-own-bot.md) – hands-on tutorial from a 5-line bot to an opponent-modelling one.
-5. [Going further: game theory, CFR and competitions](docs/05-going-further.md) – Nash equilibrium, CFR on Kuhn poker, abstraction, where to compete.
+5. [Going further: game theory, CFR and competitions](docs/05-going-further.md) – Nash equilibrium, CFR on Kuhn poker, abstraction, how `GTOBot` works, where to compete.
 
 ## References and inspiration
 

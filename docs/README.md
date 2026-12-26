@@ -10,7 +10,7 @@ exercises. The code lives in [`pokerbot/`](../pokerbot/) (overview in the [main 
 | 2 | [Strategy and the maths behind it](02-strategy-and-math.md) | Equity, Monte Carlo, pot odds, outs, EV, implied odds, ranges, opponent stats, bet sizing, bluffing, bb/100 and variance |
 | 3 | [Engine and architecture](03-engine-and-architecture.md) | The bot contract, `GameView`/`HandResult` fields, how a hand is played, illegal-action handling, the evaluator, reproducibility, tests |
 | 4 | [Build your own bot](04-build-your-own-bot.md) | A 7-step tutorial, benchmarking, reading hand histories, common bugs |
-| 5 | [Going further](05-going-further.md) | Nash equilibrium, CFR on Kuhn poker, abstraction, Libratus/Pluribus, competitions |
+| 5 | [Going further](05-going-further.md) | Nash equilibrium, CFR on Kuhn poker, abstraction, `GTOBot`, Libratus/Pluribus, competitions |
 
 ## Glossary
 
