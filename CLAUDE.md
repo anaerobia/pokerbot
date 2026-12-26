@@ -22,7 +22,8 @@ python -m unittest discover -s pokerbot/tests -t .         # tests
 - `engine.py` owns cards/chips; calls `Bot.get_action(GameView)` and sanitises the result (illegal → check/fold, raise amounts clamped). `RaiseAction(amount)` is "raise **to**". Button = small blind, acts first preflop and last postflop. Stacks reset to 200 each hand; profit tracked as bankroll. `run_match` alternates the button and reports bb/100 with a standard error.
 - `evaluator.py`: `evaluate(5-7 cards)` → comparable tuple `(category, tiebreaks...)`; works on rank/suit counts, not subset enumeration.
 - `equity.py`: Monte Carlo/exact equity, Chen score, range filters (`chen_range`, `board_range`), `count_outs`.
-- `bots/`: `random`, `station`, `rule` (Chen + hand tiers), `equity` (MC equity vs modelled range + pot odds + `OpponentModel`), `human`. `make_bot(spec, seed)` also loads `path/file.py:ClassName` and passes `seed` only if the bot accepts it.
+- `bots/`: `random`, `station`, `rule` (Chen + hand tiers), `equity` (MC equity vs modelled range + pot odds + `OpponentModel`), `gto` (plays a solved blueprint), `human`. `make_bot(spec, seed)` also loads `path/file.py:ClassName` and passes `seed` only if the bot accepts it.
+- `gto/`: solver for `GTOBot`. `abstraction.py` (5 equity buckets, 3 bet sizes, betting tree), `mccfr.py` (external-sampling MCCFR), `blueprint.py` (file format), `solve.py` (CLI, about 30 min on 4 cores). `data/blueprint.gz` must be re-solved after any change to the tree, buckets or `EQUITY_SAMPLES`.
 - CLI seeds the deck with `--seed` and bots with `--seed`/`--seed + 1`, so runs are reproducible.
 - Tests use stdlib `unittest` and must run from the repo root (they load example bots by relative path).
 - Numbers quoted in `README.md` and `docs/` come from real runs with the seeds shown; re-run and update them if bot logic changes.
